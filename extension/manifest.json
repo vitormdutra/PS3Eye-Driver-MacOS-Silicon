@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "PS3 Eye para Google Meet",
+  "version": "0.2.0",
+  "description": "Usa a câmera PS3 Eye no Google Meet via WebUSB.",
+  "content_scripts": [
+    {
+      "matches": ["https://meet.google.com/*"],
+      "js": ["ps3eye.js", "inject.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ]
+}

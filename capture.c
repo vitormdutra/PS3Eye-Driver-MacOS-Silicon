@@ -3,6 +3,7 @@
 #include <libusb.h>
 #include <string.h>
 #include <unistd.h>
+#include <signal.h>
 #include <opencv2/opencv.hpp>
 #include <opencv2/highgui.hpp>
 
@@ -15,6 +16,10 @@ cv::Mat frame_mat;
 #define VIDEO_ENDPOINT 0x81
 #define TRANSFER_SIZE 65536
 #define NUM_TRANSFERS 5
+#define PAYLOAD_SIZE 2048  // each UVC payload: 12-byte header + pixels
+
+static volatile sig_atomic_t running = 1;
+static void stop(int) { running = 0; }
 
 #define OV_GAIN      0x00
 #define OV_EXPOSURE  0x04
@@ -121,26 +126,26 @@ static const uint8_t ov772x_reg_initdata[][2] = {
     { 0x8E, 0x00 } // De-noise threshold
 };
 
-// Bridge start QVGA
-static const uint8_t bridge_start_qvga[][2] = {
+// Bridge start VGA
+static const uint8_t bridge_start_vga[][2] = {
     {0x1c, 0x00},
     {0x1d, 0x00},
-    {0x1d, 0x01}, // payload size 0x0100 * 4 = 1024 bytes
+    {0x1d, 0x02}, // payload size 0x0200 * 4 = 2048 bytes
     {0x1d, 0x00},
-    {0x1d, 0x00}, // frame size = 0x004B00 * 4 = 76800 bytes (320 * 240 @ 8bpp)
-    {0x1d, 0x4B}, // frame size
+    {0x1d, 0x01}, // frame size = 0x012C00 * 4 = 307200 bytes (640 * 480 @ 8bpp)
+    {0x1d, 0x2C}, // frame size
     {0x1d, 0x00}, // frame size
     {0xc0, 0x50},
     {0xc1, 0x3c},
 };
 
-// Sensor start QVGA
-static const uint8_t sensor_start_qvga[][2] = {
+// Sensor start VGA
+static const uint8_t sensor_start_vga[][2] = {
     {0x12, 0x01},
-    {0x17, 0x3f},
-    {0x18, 0x50},
-    {0x19, 0x03},
-    {0x1a, 0x78},
+    {0x17, 0x26},
+    {0x18, 0xa0},
+    {0x19, 0x07},
+    {0x1a, 0xf0},
     {0x29, 0xa0},
     {0x2c, 0xf0},
     {0x65, 0x20},
@@ -149,7 +154,7 @@ static const uint8_t sensor_start_qvga[][2] = {
 struct libusb_transfer *global_transfers[NUM_TRANSFERS];
 unsigned char *transfer_buffers[NUM_TRANSFERS];
 uint8_t *frame_buffer;
-uint32_t frame_buffer_size = 320 * 240;
+uint32_t frame_buffer_size = 640 * 480;
 uint32_t cur_frame_data_len = 0;
 uint8_t *cur_frame_start;
 
@@ -214,9 +219,9 @@ int send_ov_reg(libusb_device_handle *dev_handle, uint8_t reg, uint8_t value) {
     int ret = libusb_control_transfer(
         dev_handle,
         LIBUSB_ENDPOINT_OUT | LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE,
-        0x01, value, reg, NULL, 0, 1000
+        0x01, 0x00, reg, &value, 1, 1000
     );
-    printf("OV reg 0x%02x = 0x%02x: %d bytes transferred (%s)\n", reg, value, ret, ret < 0 ? libusb_error_name(ret) : "OK");
+    if (ret < 0) printf("OV reg 0x%02x = 0x%02x failed: %s\n", reg, value, libusb_error_name(ret));
     return ret;
 }
 
@@ -317,11 +322,8 @@ int initialize_camera(libusb_device_handle *dev_handle) {
 }
 
 void frame_add(enum gspca_packet_type packet_type, const uint8_t *data, int len) {
-    printf("frame_add: type=%d, len=%d, cur_frame_data_len=%d\n", packet_type, len, cur_frame_data_len);
-
     if (packet_type == FIRST_PACKET) {
         cur_frame_data_len = 0;
-        printf("Starting new frame\n");
     } else {
         switch(last_packet_type) {
             case DISCARD_PACKET:
@@ -329,10 +331,8 @@ void frame_add(enum gspca_packet_type packet_type, const uint8_t *data, int len)
                     last_packet_type = packet_type;
                     cur_frame_data_len = 0;
                 }
-                printf("Discarding packet after DISCARD state\n");
                 return;
             case LAST_PACKET:
-                printf("Ignoring packet after LAST_PACKET\n");
                 return;
             default:
                 break;
@@ -341,14 +341,11 @@ void frame_add(enum gspca_packet_type packet_type, const uint8_t *data, int len)
 
     if (len > 0) {
         if (cur_frame_data_len + len > frame_buffer_size) {
-            printf("Frame buffer overflow: %d + %d > %d, discarding frame\n",
-                   cur_frame_data_len, len, frame_buffer_size);
             packet_type = DISCARD_PACKET;
             cur_frame_data_len = 0;
         } else {
             memcpy(cur_frame_start + cur_frame_data_len, data, len);
             cur_frame_data_len += len;
-            printf("Added %d bytes, total now %d/%d\n", len, cur_frame_data_len, frame_buffer_size);
         }
     }
 
@@ -357,13 +354,9 @@ void frame_add(enum gspca_packet_type packet_type, const uint8_t *data, int len)
     if (packet_type == LAST_PACKET) {
         // Frame complete, debayer and display
         if (cur_frame_data_len == frame_buffer_size) {
-            printf("Frame complete! Displaying...\n");
-            cv::Mat bayer(240, 320, CV_8UC1, cur_frame_start);
-            cv::cvtColor(bayer, frame_mat, cv::COLOR_BayerGR2BGR);
+            cv::Mat bayer(480, 640, CV_8UC1, cur_frame_start);
+            cv::cvtColor(bayer, frame_mat, cv::COLOR_BayerGB2BGR);
             cv::imshow("PS3 Eye", frame_mat);
-            cv::waitKey(1);
-        } else {
-            printf("Frame incomplete: got %d bytes, expected %d\n", cur_frame_data_len, frame_buffer_size);
         }
         cur_frame_data_len = 0;
         cur_frame_start = frame_buffer; // For simplicity, just overwrite
@@ -371,67 +364,19 @@ void frame_add(enum gspca_packet_type packet_type, const uint8_t *data, int len)
 }
 
 void pkt_scan(uint8_t *data, int len) {
-    uint32_t this_pts;
-    uint16_t this_fid;
-    int pos = 0;
+    for (int pos = 0; pos < len; pos += PAYLOAD_SIZE) {
+        uint8_t *header = data + pos;
+        int size = len - pos < PAYLOAD_SIZE ? len - pos : PAYLOAD_SIZE;
 
-    while (pos < len) {
-        // Find next UVC header (starts with 0x0C)
-        int header_pos = pos;
-        while (header_pos < len && data[header_pos] != 12) {
-            header_pos++;
-        }
-        if (header_pos >= len) {
-            // No more headers
-            break;
-        }
-
-        // Check if we have a complete header
-        if (header_pos + 12 > len) {
-            // Incomplete header at end of buffer
-            break;
-        }
-
-        // Find the end of this packet (start of next header or end of buffer)
-        int packet_end = header_pos + 12;
-        while (packet_end < len && data[packet_end] != 12) {
-            packet_end++;
-        }
-
-        int payload_len = packet_end - (header_pos + 12);
-
-        // Verify UVC header
-        uint8_t *header = data + header_pos;
-        if (header[0] != 12) {
-            printf("bad header length: %d at pos %d\n", header[0], header_pos);
+        if (size < 12 || header[0] != 12 || (header[1] & UVC_STREAM_ERR) || !(header[1] & UVC_STREAM_PTS)) {
             frame_add(DISCARD_PACKET, NULL, 0);
-            pos = header_pos + 1;
             continue;
         }
 
-        // Check errors
-        if (header[1] & UVC_STREAM_ERR) {
-            printf("payload error at pos %d\n", header_pos);
-            frame_add(DISCARD_PACKET, NULL, 0);
-            pos = packet_end;
-            continue;
-        }
+        uint32_t this_pts = ((uint32_t)header[5] << 24) | (header[4] << 16) | (header[3] << 8) | header[2];
+        uint16_t this_fid = (header[1] & UVC_STREAM_FID) ? 1 : 0;
+        int payload_len = size - 12;
 
-        // Extract PTS and FID
-        if (!(header[1] & UVC_STREAM_PTS)) {
-            printf("PTS not present at pos %d\n", header_pos);
-            frame_add(DISCARD_PACKET, NULL, 0);
-            pos = packet_end;
-            continue;
-        }
-
-        this_pts = (header[5] << 24) | (header[4] << 16) | (header[3] << 8) | header[2];
-        this_fid = (header[1] & UVC_STREAM_FID) ? 1 : 0;
-
-        printf("Packet at %d: PTS=%u, FID=%d, EOF=%d, payload_len=%d\n",
-               header_pos, this_pts, this_fid, (header[1] & UVC_STREAM_EOF) ? 1 : 0, payload_len);
-
-        // Process packet
         if (this_pts != last_pts || this_fid != last_fid) {
             if (last_packet_type == INTER_PACKET) {
                 frame_add(DISCARD_PACKET, NULL, 0);
@@ -441,36 +386,26 @@ void pkt_scan(uint8_t *data, int len) {
             frame_add(FIRST_PACKET, header + 12, payload_len);
         } else if (header[1] & UVC_STREAM_EOF) {
             last_pts = 0;
-            // For EOF, check if the accumulated data matches expected frame size
             if (cur_frame_data_len + payload_len == frame_buffer_size) {
                 frame_add(LAST_PACKET, header + 12, payload_len);
             } else {
-                printf("Frame size mismatch: expected %d, got %d + %d = %d\n",
-                       frame_buffer_size, cur_frame_data_len, payload_len, cur_frame_data_len + payload_len);
                 frame_add(DISCARD_PACKET, NULL, 0);
             }
         } else {
             frame_add(INTER_PACKET, header + 12, payload_len);
         }
-
-        pos = packet_end;
     }
 }
 
 void LIBUSB_CALL transfer_callback(struct libusb_transfer *transfer) {
+    if (transfer->status == LIBUSB_TRANSFER_CANCELLED) return;
     if (transfer->status == LIBUSB_TRANSFER_COMPLETED) {
-        printf("Received %d bytes of video data\n", transfer->actual_length);
-        if (transfer->actual_length > 0) {
-            pkt_scan(transfer->buffer, transfer->actual_length);
-        }
-    } else if (transfer->status == LIBUSB_TRANSFER_CANCELLED) {
-        printf("Transfer cancelled\n");
+        pkt_scan(transfer->buffer, transfer->actual_length);
     } else {
-        printf("Transfer failed: %s (status %d)\n", libusb_error_name(transfer->status), transfer->status);
+        printf("Transfer failed (status %d)\n", transfer->status);
+        if (transfer->status == LIBUSB_TRANSFER_NO_DEVICE) running = 0;
     }
-    if (transfer->status != LIBUSB_TRANSFER_CANCELLED) {
-        libusb_submit_transfer(transfer);
-    }
+    if (running && libusb_submit_transfer(transfer) < 0) running = 0;
 }
 
 int start_video_capture(libusb_device_handle *dev_handle) {
@@ -530,7 +465,7 @@ int main() {
         return 1;
     }
 
-    libusb_set_option(ctx, LIBUSB_OPTION_LOG_LEVEL, LIBUSB_LOG_LEVEL_DEBUG);
+    libusb_set_option(ctx, LIBUSB_OPTION_LOG_LEVEL, LIBUSB_LOG_LEVEL_WARNING);
 
     dev_handle = libusb_open_device_with_vid_pid(ctx, PS3EYE_VID, PS3EYE_PID);
     if (!dev_handle) {
@@ -542,49 +477,11 @@ int main() {
     print_device_info(dev_handle);
     print_endpoints(dev_handle);
 
-    // Detach kernel drivers from all interfaces
-    struct libusb_config_descriptor *config;
-    libusb_device *dev = libusb_get_device(dev_handle);
-    libusb_get_config_descriptor(dev, 0, &config);
-    for (int i = 0; i < config->bNumInterfaces; i++) {
-        if (libusb_kernel_driver_active(dev_handle, i)) {
-            printf("Kernel driver active on interface %d, attempting to detach...\n", i);
-            ret = libusb_detach_kernel_driver(dev_handle, i);
-            if (ret < 0) {
-                printf("Failed to detach kernel driver from interface %d: %s\n", i, libusb_error_name(ret));
-                libusb_free_config_descriptor(config);
-                libusb_close(dev_handle);
-                libusb_exit(ctx);
-                return 1;
-            }
-            printf("Kernel driver detached from interface %d successfully\n", i);
-        } else {
-            printf("No kernel driver active on interface %d\n", i);
-        }
-    }
-    libusb_free_config_descriptor(config);
-
+    // video is interface 0 only; 1 and 2 are the microphones, owned by macOS
     ret = libusb_claim_interface(dev_handle, 0);
     if (ret < 0) {
         printf("Failed to claim interface 0: %s\n", libusb_error_name(ret));
         goto cleanup;
-    }
-    printf("Interface 0 claimed\n");
-
-    ret = libusb_claim_interface(dev_handle, 2);
-    if (ret < 0) {
-        printf("Failed to claim interface 2: %s\n", libusb_error_name(ret));
-        goto cleanup;
-    }
-    printf("Interface 2 claimed\n");
-
-    // Set alternate setting to enable video streaming endpoint on interface 2
-    ret = libusb_set_interface_alt_setting(dev_handle, 2, 1);
-    if (ret < 0) {
-        printf("Failed to set alternate setting on interface 2: %s (continuing anyway)\n", libusb_error_name(ret));
-        // Continue despite error - some devices work without explicit altsetting on macOS
-    } else {
-        printf("Alternate setting 1 set for interface 2\n");
     }
 
     ret = initialize_camera(dev_handle);
@@ -593,44 +490,19 @@ int main() {
         goto cleanup;
     }
 
-    // Set video mode (320x240 @ 30 FPS)
-    {
-        unsigned char mode[] = {0x06, 0x00, 0x00, 0x00}; // 0x06 for QVGA
-        libusb_control_transfer(
-            dev_handle,
-            LIBUSB_ENDPOINT_OUT | LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE,
-            0x03, 0x0000, 0x0200, mode, sizeof(mode), 1000
-        );
-    }
-
-    // Start QVGA
-    reg_w_array(dev_handle, bridge_start_qvga, sizeof(bridge_start_qvga) / sizeof(bridge_start_qvga[0]));
-    sccb_w_array(dev_handle, sensor_start_qvga, sizeof(sensor_start_qvga) / sizeof(sensor_start_qvga[0]));
+    // Start VGA
+    reg_w_array(dev_handle, bridge_start_vga, sizeof(bridge_start_vga) / sizeof(bridge_start_vga[0]));
+    sccb_w_array(dev_handle, sensor_start_vga, sizeof(sensor_start_vga) / sizeof(sensor_start_vga[0]));
 
     // Set frame rate (30 FPS for safe mode)
-    sccb_reg_write(dev_handle, 0x11, 0x00); // CLKRC
-    sccb_reg_write(dev_handle, 0x0d, 0x41); // COM4
-    send_ov_reg(dev_handle, 0xe5, 0x04); // CAMERA_CLK
+    sccb_reg_write(dev_handle, 0x11, 0x04); // CLKRC
+    sccb_reg_write(dev_handle, 0x0d, 0x81); // COM4
+    send_ov_reg(dev_handle, 0xe5, 0x02); // CAMERA_CLK
 
-    // Start stream
+    // LED on (bit 7 of 0x21/0x23), then start the stream
+    send_ov_reg(dev_handle, 0x21, ov534_reg_read(dev_handle, 0x21) | 0x80);
+    send_ov_reg(dev_handle, 0x23, ov534_reg_read(dev_handle, 0x23) | 0x80);
     send_ov_reg(dev_handle, 0xe0, 0x00);
-
-    // Turn on LED
-    send_ov_reg(dev_handle, 0x21, 0x80);
-    send_ov_reg(dev_handle, 0x23, 0x80);
-
-    // Set some basic controls
-    sccb_reg_write(dev_handle, 0x13, 0xF7); // COM8 - enable AGC, AWB, AEC
-    sccb_reg_write(dev_handle, 0x00, 0x14); // GAIN
-    sccb_reg_write(dev_handle, 0x04, 0x80); // EXPOSURE
-    sccb_reg_write(dev_handle, 0x06, 0x14); // BRIGHTNESS
-    sccb_reg_write(dev_handle, 0x07, 0x1E); // CONTRAST
-    sccb_reg_write(dev_handle, 0x01, 0x80); // BLUE
-    sccb_reg_write(dev_handle, 0x02, 0x80); // RED
-    sccb_reg_write(dev_handle, 0x03, 0x80); // GREEN
-    sccb_reg_write(dev_handle, 0x0C, 0x00); // COM3
-    sccb_reg_write(dev_handle, 0x3E, 0x00); // COM14
-    sccb_reg_write(dev_handle, 0x40, 0xD0); // COM15
 
     usleep(1000000); // 1s delay
 
@@ -640,12 +512,16 @@ int main() {
         goto cleanup;
     }
 
-    for (int i = 0; i < 10; i++) {
-        libusb_handle_events(ctx);
-        sleep(1);
+    signal(SIGINT, stop);
+    printf("Press q in the video window (or Ctrl+C here) to quit\n");
+    while (running) {
+        struct timeval tv = {0, 10000};
+        libusb_handle_events_timeout(ctx, &tv);
+        if (cv::waitKey(1) == 'q') running = 0;
     }
 
  cleanup:
+    running = 0;
     for (int i = 0; i < NUM_TRANSFERS; i++) {
         if (global_transfers[i]) {
             libusb_cancel_transfer(global_transfers[i]);
@@ -653,8 +529,8 @@ int main() {
     }
     // Wait for cancellations
     for (int i = 0; i < 10; i++) {
-        libusb_handle_events(ctx);
-        usleep(100000);
+        struct timeval tv = {0, 100000};
+        libusb_handle_events_timeout(ctx, &tv);
     }
     for (int i = 0; i < NUM_TRANSFERS; i++) {
         if (global_transfers[i]) {
@@ -668,10 +544,6 @@ int main() {
         free(frame_buffer);
     }
     libusb_release_interface(dev_handle, 0);
-    libusb_release_interface(dev_handle, 2);
-    // Skip kernel driver reattach to avoid segfault on macOS
-    // libusb_attach_kernel_driver(dev_handle, 0);
-    // libusb_attach_kernel_driver(dev_handle, 2);
     libusb_close(dev_handle);
     libusb_exit(ctx);
     return ret < 0 ? 1 : 0;

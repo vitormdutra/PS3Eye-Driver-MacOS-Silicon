@@ -25,6 +25,29 @@ gcc -o ps3eye_test ps3eye_test.c -I/opt/homebrew/include/libusb-1.0 -L/opt/homeb
 ```bash
 ./ps3eye_test
 ```
+#### Live video
+```bash
+brew install libusb opencv pkg-config
+```
+
+```bash
+g++ -x c++ -std=c++17 -o capture capture.c $(pkg-config --cflags --libs libusb-1.0 opencv5)
+```
+
+```bash
+./capture
+```
+
+Press `q` in the video window (or Ctrl+C) to quit.
+
+#### Google Meet (Chrome extension, no OBS, no compiling)
+1. Close `./capture` (only one program can use the camera).
+2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
+3. Open Google Meet, click **Conectar PS3 Eye** at the top and choose the camera.
+4. In Meet: Settings > Video > Camera > **PS3 Eye**.
+
+Test the extension logic with `node extension/test.js`.
+
 ---
 
 ##### Success: Prints device info, "Camera initialized...", and "Camera test successful!" then exits cleanly.
