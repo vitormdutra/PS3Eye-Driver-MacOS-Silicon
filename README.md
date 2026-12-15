@@ -1,61 +1,59 @@
-## Building a camera driver from scratch - PS3 Eye Camera on Mac Silicon
+# PS3 Eye Webcam for Chrome
 
-I wrote a blog post about the project: [building a camera driver from scratch](https://cetusian.com/projects/ps3eye_driver).
+Use a PlayStation 3 Eye camera for video calls on an Apple Silicon Mac.
 
-![PS3 Eye Camera](ps3eye_camera_2.jpeg)
+This project started as a native USB driver experiment and is now a **Chrome extension**: no drivers, no OBS, nothing to compile.
 
-### Steps to run the project
-
-#### Clone the repo
-```bash
- git clone https://github.com/madalintat/PS3Eye-Driver-MacOS-Silicon.git
-```
-
-#### Enter the repo
-```bash
-cd PS3Eye-Driver-MacOS-Silicon
-```
-
-#### Compile the driver
-```bash
-gcc -o ps3eye_test ps3eye_test.c -I/opt/homebrew/include/libusb-1.0 -L/opt/homebrew/lib -lusb-1.0
-```
-
-#### Run the driver
-```bash
-./ps3eye_test
-```
-#### Live video
-```bash
-brew install libusb opencv pkg-config
-```
-
-```bash
-g++ -x c++ -std=c++17 -o capture capture.c $(pkg-config --cflags --libs libusb-1.0 opencv5)
-```
-
-```bash
-./capture
-```
-
-Press `q` in the video window (or Ctrl+C) to quit.
-
-#### Google Meet, Teams and Zoom in the browser (Chrome extension, no OBS, no compiling)
-1. Close `./capture` (only one program can use the camera).
-2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
-3. Open the call site, click **Conectar PS3 Eye** at the top and choose the camera (once per site).
-4. In the call settings, pick the **PS3 Eye** camera.
+- Works with Google Meet, Microsoft Teams and Zoom in the browser
+- 640×480 at 30 fps
+- Automatic color correction, with an on/off button
 
 Desktop apps do not see the camera.
 
-Test the extension logic with `node extension/test.js`.
+## Install
 
----
+1. Clone this repository:
 
-##### Success: Prints device info, "Camera initialized...", and "Camera test successful!" then exits cleanly.
+   ```bash
+   git clone https://github.com/vitormdutra/PS3Eye-Driver-MacOS-Silicon.git
+   ```
 
-##### Failure: Prints an error message at any step (e.g., device not found, permission denied) and exits with return 1.
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Click **Load unpacked** and select the `extension` folder.
 
----
+## Use
 
-> Disclaimer: the driver creates the connection between the PS3 Eye camera and the Macbook device. Capturing video is a different job, but it's part of my upcoming project. Follow my [website](https://cetusian.com) for updates.
+1. Plug in the camera and open a call.
+2. Click **Connect PS3 Eye** at the top of the page (only once per site).
+3. Select **PS3 Eye** in the call's camera settings.
+
+## Troubleshooting
+
+- Reload the tab after installing or updating the extension.
+- Only one tab or program can use the camera at a time.
+- On a managed computer, check `chrome://policy` for rules blocking extensions or WebUSB.
+
+## Development
+
+Run the tests (no camera needed):
+
+```bash
+node extension/test.js
+```
+
+`capture.c` is an optional native preview window:
+
+```bash
+brew install libusb opencv pkg-config
+g++ -x c++ -std=c++17 -o capture capture.c $(pkg-config --cflags --libs libusb-1.0 opencv5)
+./capture
+```
+
+## Credits
+
+- Original project by [Madalin Tatarciuc](https://github.com/madalintat/PS3Eye-Driver-MacOS-Silicon)
+- Camera setup values from [PS3EYEDriver](https://github.com/inspirit/PS3EYEDriver) and the Linux `ov534` driver
+
+## License
+
+[Apache 2.0](LICENSE). Not affiliated with Sony.

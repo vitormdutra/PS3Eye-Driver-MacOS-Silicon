@@ -35,7 +35,7 @@
 
   // color correction on/off, remembered between meetings; shown while the camera is in use
   let corrected = localStorage.getItem('ps3eye-color') !== 'off';
-  const colorText = () => `PS3 Eye: correção de cor ${corrected ? 'ligada' : 'desligada'}`;
+  const colorText = () => `PS3 Eye: color correction ${corrected ? 'on' : 'off'}`;
   const colorButton = floatingButton(colorText(), () => {
     corrected = !corrected;
     localStorage.setItem('ps3eye-color', corrected ? 'on' : 'off');
@@ -118,7 +118,7 @@
   // WebUSB needs one click to grant access; the button goes away once granted.
   addEventListener('DOMContentLoaded', async () => {
     if (await findCamera()) return;
-    const button = floatingButton('Conectar PS3 Eye', async () => {
+    const button = floatingButton('Connect PS3 Eye', async () => {
       try {
         await navigator.usb.requestDevice({ filters: [FILTER] });
         button.remove();

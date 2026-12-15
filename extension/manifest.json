@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "PS3 Eye para videochamadas",
-  "version": "0.5.0",
-  "description": "Usa a câmera PS3 Eye no Meet, Teams e Zoom (no navegador) via WebUSB.",
+  "name": "PS3 Eye Webcam",
+  "version": "0.6.0",
+  "description": "Use a PS3 Eye camera in Meet, Teams and Zoom on the web, via WebUSB.",
   "content_scripts": [
     {
       "matches": [
