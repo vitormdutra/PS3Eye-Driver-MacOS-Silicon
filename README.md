@@ -40,11 +40,13 @@ g++ -x c++ -std=c++17 -o capture capture.c $(pkg-config --cflags --libs libusb-1
 
 Press `q` in the video window (or Ctrl+C) to quit.
 
-#### Google Meet (Chrome extension, no OBS, no compiling)
+#### Google Meet, Teams and Zoom in the browser (Chrome extension, no OBS, no compiling)
 1. Close `./capture` (only one program can use the camera).
 2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension` folder.
-3. Open Google Meet, click **Conectar PS3 Eye** at the top and choose the camera.
-4. In Meet: Settings > Video > Camera > **PS3 Eye**.
+3. Open the call site, click **Conectar PS3 Eye** at the top and choose the camera (once per site).
+4. In the call settings, pick the **PS3 Eye** camera.
+
+Desktop apps do not see the camera.
 
 Test the extension logic with `node extension/test.js`.
 

@@ -66,6 +66,29 @@
     }
   }
 
+  // Gray-world white balance: nudges red and blue toward green, in place.
+  // ponytail: assumes the scene averages to gray; a mostly one-color scene gets
+  // over-corrected (hence the clamp). Add manual sliders if that shows up.
+  function whiteBalance() {
+    let red = 1, blue = 1;
+    return (rgba) => {
+      let r = 0, g = 0, b = 0;
+      for (let i = 0; i < rgba.length; i += 4 * 17) { // a sample is enough
+        if (Math.max(rgba[i], rgba[i + 1], rgba[i + 2]) > 250) continue; // clipped
+        r += rgba[i]; g += rgba[i + 1]; b += rgba[i + 2];
+      }
+      const gain = (channel) => Math.min(1.6, Math.max(0.7, channel ? g / channel : 1));
+      if (g) { // ease in, so the picture does not flicker
+        red += (gain(r) - red) * 0.1;
+        blue += (gain(b) - blue) * 0.1;
+      }
+      for (let i = 0; i < rgba.length; i += 4) {
+        rgba[i] *= red;
+        rgba[i + 2] *= blue;
+      }
+    };
+  }
+
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
   // Opens a granted USBDevice and streams until the returned stop() is called.
@@ -158,7 +181,7 @@
     };
   }
 
-  const api = { W, H, TABLES, frameParser, debayer, start };
+  const api = { W, H, TABLES, frameParser, debayer, whiteBalance, start };
   if (typeof module !== 'undefined') module.exports = api;
   else window.PS3Eye = api;
 })();

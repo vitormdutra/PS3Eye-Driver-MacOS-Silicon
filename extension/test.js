@@ -2,7 +2,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { W, H, TABLES, frameParser, debayer, start } = require('./ps3eye.js');
+const { W, H, TABLES, frameParser, debayer, whiteBalance, start } = require('./ps3eye.js');
 
 // register tables must match the ones proven on hardware in capture.c
 const c = fs.readFileSync(path.join(__dirname, '..', 'capture.c'), 'utf8');
@@ -39,6 +39,15 @@ const raw = Uint8Array.from({ length: 16 }, (_, i) => {
 const rgba = new Uint8ClampedArray(64);
 debayer(raw, rgba, 4, 4);
 for (let i = 0; i < 64; i += 4) assert.deepStrictEqual([...rgba.slice(i, i + 4)], [200, 100, 30, 255]);
+
+// a greenish gray drifts to neutral
+const balance = whiteBalance();
+let px;
+for (let i = 0; i < 100; i++) {
+  px = Uint8ClampedArray.from({ length: 4 * 64 }, (_, j) => [90, 120, 100, 255][j % 4]);
+  balance(px);
+}
+assert.deepStrictEqual([...px.slice(0, 4)], [120, 120, 120, 255]);
 
 // start/stop against a fake device
 (async () => {

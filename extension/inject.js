@@ -1,6 +1,8 @@
-// Offers the PS3 Eye to Google Meet as one more camera.
+// Offers the PS3 Eye to web video calls as one more camera.
 (() => {
   if (!navigator.usb || !navigator.mediaDevices) return;
+  // frames without the usb permission would make every call below throw
+  if (document.featurePolicy && !document.featurePolicy.allowsFeature('usb')) return;
 
   const ID = 'ps3eye';
   const LABEL = 'PS3 Eye';
@@ -18,16 +20,38 @@
   const ctx = canvas.getContext('2d');
   const image = ctx.createImageData(PS3Eye.W, PS3Eye.H);
   const tracks = new Set();
+  const balance = PS3Eye.whiteBalance();
   let camera = null; // promise of the stop() function while streaming
   let closing = Promise.resolve();
 
+  function floatingButton(text, onclick) {
+    const button = document.createElement('button');
+    button.textContent = text;
+    button.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483647;'
+      + 'padding:8px 16px;border:0;border-radius:18px;background:#1a73e8;color:#fff;cursor:pointer';
+    button.onclick = onclick;
+    return button;
+  }
+
+  // color correction on/off, remembered between meetings; shown while the camera is in use
+  let corrected = localStorage.getItem('ps3eye-color') !== 'off';
+  const colorText = () => `PS3 Eye: correção de cor ${corrected ? 'ligada' : 'desligada'}`;
+  const colorButton = floatingButton(colorText(), () => {
+    corrected = !corrected;
+    localStorage.setItem('ps3eye-color', corrected ? 'on' : 'off');
+    colorButton.textContent = colorText();
+  });
+
   function draw(raw) {
     PS3Eye.debayer(raw, image.data);
+    if (corrected) balance(image.data);
     ctx.putImageData(image, 0, 0);
   }
 
   function release(track) {
-    if (!tracks.delete(track) || tracks.size || !camera) return;
+    if (!tracks.delete(track) || tracks.size) return;
+    colorButton.remove();
+    if (!camera) return;
     const stopping = camera;
     camera = null;
     closing = stopping.then((stop) => stop()).catch((e) => console.warn('PS3 Eye:', e));
@@ -57,6 +81,7 @@
     track.getSettings = () => ({ ...settings(), deviceId: ID, groupId: ID, width: PS3Eye.W, height: PS3Eye.H, frameRate: 30 });
     track.stop = () => { stop(); release(track); };
     tracks.add(track);
+    document.body.append(colorButton);
     return track;
   }
 
@@ -93,11 +118,7 @@
   // WebUSB needs one click to grant access; the button goes away once granted.
   addEventListener('DOMContentLoaded', async () => {
     if (await findCamera()) return;
-    const button = document.createElement('button');
-    button.textContent = 'Conectar PS3 Eye';
-    button.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483647;'
-      + 'padding:8px 16px;border:0;border-radius:18px;background:#1a73e8;color:#fff;cursor:pointer';
-    button.onclick = async () => {
+    const button = floatingButton('Conectar PS3 Eye', async () => {
       try {
         await navigator.usb.requestDevice({ filters: [FILTER] });
         button.remove();
@@ -105,7 +126,7 @@
       } catch (e) {
         console.warn('PS3 Eye:', e); // chooser dismissed
       }
-    };
+    });
     document.body.append(button);
   });
 })();
